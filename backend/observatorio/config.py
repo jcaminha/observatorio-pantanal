@@ -1,6 +1,8 @@
 """Configuração por variáveis de ambiente (prefixo OBS_)."""
+import os
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Expressões cron (minuto hora dia mês dia-da-semana), horário de America/Campo_Grande.
@@ -31,6 +33,9 @@ class Config(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="OBS_", env_file=".env", extra="ignore")
 
     database_url: str = "postgresql+psycopg://observatorio:observatorio@localhost:5432/observatorio"
+    # Sem pool próprio nem prepared statements: necessário em funções serverless (Vercel) atrás de um
+    # pooler em modo transação (Supabase, porta 6543). Ligado por padrão quando roda na Vercel.
+    db_sem_pool: bool = Field(default_factory=lambda: bool(os.environ.get("VERCEL")))
     # Base dos identificadores persistentes (resolvidos pela API em /id/...).
     pid_base: str = "https://observatorio.inpp.gov.br/id"
     api_url_publica: str = "http://localhost:8000"

@@ -33,6 +33,38 @@ docker compose run --rm --no-deps \
 Sem `OBS_TEST_DATABASE_URL` rodam só os testes unitários (leitores e cálculos); os de integração recriam o
 banco `observatorio_teste` e simulam todas as fontes externas.
 
+## Nuvem (gratuita): Supabase + Vercel + GitHub Actions
+
+Enquanto o cluster do INPP (`deploy/k8s/`) não estiver disponível:
+
+| Parte | Onde | Como |
+| --- | --- | --- |
+| Banco PostGIS | Supabase (plano Free, 500 MB) | `.github/workflows/backend-migrar.yml` roda `observatorio migrar` a cada mudança em `backend/` na main |
+| API | Vercel, projeto separado com *Root Directory* `backend/` | entrada em `[tool.vercel]` do `pyproject.toml`; Python 3.13 (`.python-version`) |
+| ETL | GitHub Actions (`.github/workflows/etl.yml`) | mesma agenda de `AGENDA_PADRAO`, convertida para UTC; execução manual por *Run workflow* |
+
+Configuração, uma vez:
+
+1. **Supabase**: criar o projeto e ativar a extensão `postgis` (Database → Extensions). Duas strings de
+   conexão, ambas com o prefixo `postgresql+psycopg://`:
+   * *Session pooler* (porta 5432 em `*.pooler.supabase.com`) para o GitHub Actions — a conexão direta é só
+     IPv6, que os runners não têm;
+   * *Transaction pooler* (porta 6543) para a API na Vercel.
+2. **GitHub** (Settings → Secrets and variables → Actions):
+   * segredos `OBS_DATABASE_URL` (session pooler), `OBS_FIRMS_MAP_KEY`, `OBS_GEE_CHAVE_JSON` (conteúdo do
+     JSON) e `OBS_ALERTA_WEBHOOK_URL`;
+   * variáveis opcionais `OBS_GEE_PROJETO`, `OBS_TERRITORIOS_EXTRA`, `OBS_PID_BASE`, `OBS_API_URL_PUBLICA`.
+
+   Sem `OBS_DATABASE_URL`, os workflows de migração e ETL terminam com aviso, sem falhar.
+3. **Vercel**: novo projeto importando o mesmo repositório, com *Root Directory* `backend/`. Variáveis:
+   `OBS_DATABASE_URL` (transaction pooler), `OBS_CORS_ORIGENS='["https://observatorio-pantanal.vercel.app"]'`,
+   `OBS_API_URL_PUBLICA` (URL do próprio projeto). Na Vercel o motor já usa `NullPool` e desliga os prepared
+   statements (`OBS_DB_SEM_POOL`, ligado automaticamente pela variável `VERCEL`).
+4. **Primeira carga**: em Actions → ETL → *Run workflow*, rodar `territorios ana_estacoes`, depois
+   `inpe_focos ana_hidroweb ibge_sidra prodes_desmatamento indicadores`. Acompanhe o tamanho do banco
+   no painel do Supabase antes das cargas históricas (`inicio=2003-01-01`): acima de 500 MB o projeto fica
+   somente leitura.
+
 ## Estrutura
 
 | Caminho | Conteúdo |
@@ -45,6 +77,7 @@ banco `observatorio_teste` e simulam todas as fontes externas.
 | `observatorio/api/app.py` | API REST (FastAPI) |
 | `migrations/` | Esquema do banco (Alembic) |
 | `../deploy/k8s/` | Manifests para o cluster Kubernetes |
+| `../.github/workflows/` | CI (`ci.yml`), migração em produção (`backend-migrar.yml`) e agenda do ETL (`etl.yml`) |
 
 ## Pipelines
 

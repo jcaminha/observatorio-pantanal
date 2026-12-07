@@ -14,9 +14,7 @@ The lockfile is `bun.lock` (bun is the intended package manager; npm also works)
 - `npm run dev`: Vite dev server on port 3000, bound to 0.0.0.0
 - `npm run build`, then `npm run preview`
 - `npm run lint`: type-check only (`tsc --noEmit`); there is no ESLint
-- Tests use `node:test`, and there is no test script. Run them with tsx:
-  `npx tsx --test src/utils/pantanalLogic.test.ts`
-  Plain `node --test` fails because type-only imports (e.g. `FireSpot`) are not marked `import type`.
+- `npm test`: runs `node --test` on `src/**/*.test.ts` (Node 24 strips types natively). Type-only imports must use `import type`, or Node fails at runtime.
 
 ## Architecture
 
@@ -32,13 +30,19 @@ The lockfile is `bun.lock` (bun is the intended package manager; npm also works)
 
 ## Backend (`backend/`)
 
-Python 3.13 package `observatorio`: ETL pipelines, PostGIS schema, FAIR catalog and a FastAPI REST API. The frontend does not consume it yet (it still uses the mocked data). Run instructions, test command and the pipeline table are in `backend/README.md`.
+Python 3.13 package `observatorio`: ETL pipelines, PostGIS schema, FAIR catalog and a FastAPI REST API. The frontend does not consume it yet (it still uses the mocked data). Run instructions, test command, cloud deploy and the pipeline table are in `backend/README.md`.
 
 - Everything runs in Docker (`docker-compose.yml` at the repo root: `db`, `migrar`, `api` on 8001, `agendador`). There is no local virtualenv. `PYTHONPATH=/app` in the image, so mounting `backend/` on `/app` runs the working tree without a rebuild.
 - No ORM: the schema is raw SQL in `backend/migrations/versions/`, and queries use SQLAlchemy `text()`. A schema change means a new Alembic revision.
-- Every pipeline is a `Pipeline` subclass run through `etl.base.rodar`, which records an `execucao_etl` row (provenance), loads in one transaction and calls `alertas.notificar_falha` on failure. New pipelines are added to `etl/registro.py`, `AGENDA_PADRAO` in `config.py` and `CONJUNTOS` in `catalogo.py`.
+- Every pipeline is a `Pipeline` subclass run through `etl.base.rodar`, which records an `execucao_etl` row (provenance), loads in one transaction and calls `alertas.notificar_falha` on failure. New pipelines are added to `etl/registro.py`, `AGENDA_PADRAO` in `config.py` (and its UTC copy in `.github/workflows/etl.yml`) and `CONJUNTOS` in `catalogo.py`.
 - All aggregated series go in `serie_territorial` (territory × variable × date). Derived indicators are fully recomputed into `indicador` by the `indicadores` pipeline; the maths lives in `indicadores/calculo.py` as pure functions.
 - Code identifiers, table names and API fields are in Portuguese.
+
+## CI / deploy
+
+- `.github/workflows/ci.yml` runs on every PR and on main: frontend (lint, test, build with bun) and backend (pytest against a PostGIS service).
+- Pushing to `main` deploys the frontend to Vercel (https://observatorio-pantanal.vercel.app/). The cloud backend (Supabase + a second Vercel project rooted at `backend/` + the ETL in GitHub Actions) is described in `backend/README.md`.
+- `.github/workflows/etl.yml` mirrors `AGENDA_PADRAO` in UTC. `backend/tests/test_agenda_actions.py` fails if the two drift apart, so change both together.
 
 ## AI Studio constraint
 

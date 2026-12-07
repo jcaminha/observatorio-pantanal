@@ -28,6 +28,10 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 include = ["observatorio*"]
 
+[tool.vercel]
+# A API roda na Vercel como função Python (projeto com Root Directory = backend/).
+entrypoint = "observatorio.api.app:app"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-p no:cacheprovider"

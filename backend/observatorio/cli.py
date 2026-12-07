@@ -72,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"Pipeline desconhecido: {nome}. Opções: {', '.join(PIPELINES)}")
         if motivo := PIPELINES[nome].indisponivel(config()):
             print(f"{nome}: indisponível ({motivo})", file=sys.stderr)
-            codigo = 2
+            codigo = codigo or 2  # uma falha (1) prevalece sobre indisponibilidade (2)
             continue
         try:
             rodar(PIPELINES[nome], motor(), config(), _params(args.param))
