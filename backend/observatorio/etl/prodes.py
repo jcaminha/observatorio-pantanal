@@ -56,7 +56,8 @@ class ProdesDesmatamento(Pipeline):
             INSERT INTO serie_territorial
                 (territorio_id, conjunto_id, variavel, periodicidade, data, valor, unidade, execucao_id)
             SELECT t.id, :c, 'desmatamento_km2', 'ano', make_date(p.ano, 1, 1),
-                   sum(ST_Area(ST_Intersection(t.geom, p.geom)::geography)) / 1e6, 'km²', :e
+                   sum(CASE WHEN ST_CoveredBy(p.geom, t.geom) THEN ST_Area(p.geom::geography)
+                            ELSE ST_Area(ST_Intersection(t.geom, p.geom)::geography) END) / 1e6, 'km²', :e
             FROM prodes_tmp p JOIN territorio t ON ST_Intersects(t.geom, p.geom)
             GROUP BY t.id, p.ano
         """), {"c": self.conjunto, "e": ctx.execucao_id}).rowcount

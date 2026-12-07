@@ -31,3 +31,9 @@ def test_sem_pool_ligado_por_padrao_so_na_vercel(monkeypatch):
     assert Config(_env_file=None).db_sem_pool is False
     monkeypatch.setenv("VERCEL", "1")
     assert Config(_env_file=None).db_sem_pool is True
+
+
+def test_credenciais_sem_quebra_de_linha():
+    cfg = Config(_env_file=None, firms_map_key="abc123\n", database_url=" postgresql+psycopg://u@h/db\n")
+    assert cfg.firms_map_key == "abc123"
+    assert cfg.database_url == "postgresql+psycopg://u@h/db"
