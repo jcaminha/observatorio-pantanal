@@ -24,6 +24,10 @@ CAMADAS = {
         ({"nome": "Poconé", "geocodigo": "5106505"}, _quadrado(-57, -20, -56, -18))],
     "conservation_units_pantanal_biome": [
         ({"id": 9, "nome": "PARQUE  TESTE", "categoria": "Parque"}, _quadrado(-57.5, -19.5, -57.4, -19.4))],
+    # PRODES: um polígono dentro de Corumbá e outro dividido ao meio entre Corumbá e Poconé (lon -57).
+    "yearly_deforestation": [
+        ({"year": 2023}, _quadrado(-57.8, -19.2, -57.7, -19.1)),
+        ({"year": 2024}, _quadrado(-57.1, -19.1, -56.9, -19.0))],
 }
 
 CSV_INPE = "id,lat,lon,data_hora_gmt,satelite,municipio,estado,pais,municipio_id,estado_id,pais_id," \
@@ -41,6 +45,9 @@ def fontes(falhar: str | None = None):
         if falhar and falhar in url:
             return httpx.Response(503)
         q = req.url.params
+        if "geoserver" in url and q.get("resultType") == "hits":
+            total = len(CAMADAS[q["typeNames"].split(":")[1]])
+            return httpx.Response(200, text=f'<wfs:FeatureCollection numberMatched="{total}"/>')
         if "geoserver" in url:
             feicoes = [{"type": "Feature", "properties": p, "geometry": g}
                        for p, g in CAMADAS[q["typeNames"].split(":")[1]]]
@@ -112,7 +119,7 @@ def carregado(motor):
     gee = {"_gee": GeeSimulado()}
     for nome, params in [
         ("territorios", {}), ("inpe_focos", {"inicio": ONTEM, "fim": HOJE}), ("firms_viirs", {}),
-        ("ana_estacoes", {}), ("ana_hidroweb", {}), ("ibge_sidra", {}),
+        ("ana_estacoes", {}), ("ana_hidroweb", {}), ("ibge_sidra", {}), ("prodes_desmatamento", {}),
         ("chirps", {**gee, "inicio": "2014-01-01"}), ("mapbiomas_cobertura", gee), ("indicadores", {}),
     ]:
         rodar(PIPELINES[nome], motor, cfg, params, http=fontes())
@@ -166,6 +173,44 @@ def test_sidra_soma_municipios_no_bioma(carregado):
     with carregado.connect() as conn:
         assert um(conn, """SELECT valor FROM serie_territorial s JOIN territorio t ON t.id = s.territorio_id
                            WHERE variavel = 'rebanho_bovino' AND t.tipo = 'bioma'""") == 150
+
+
+def test_prodes_area_desmatada_por_territorio(carregado):
+    with carregado.connect() as conn:
+        def km2(tipo, ano, nome=None):
+            return um(conn, """SELECT s.valor FROM serie_territorial s JOIN territorio t ON t.id = s.territorio_id
+                               WHERE s.variavel = 'desmatamento_km2' AND t.tipo = :tipo
+                                 AND (CAST(:nome AS text) IS NULL OR t.nome = :nome)
+                                 AND s.data = make_date(:ano, 1, 1)""", tipo=tipo, ano=ano, nome=nome)
+
+        def area(o, s, l, n):
+            return um(conn, "SELECT ST_Area(ST_MakeEnvelope(:o, :s, :l, :n, 4326)::geography) / 1e6",
+                      o=o, s=s, l=l, n=n)
+
+        inteiro, metade = area(-57.8, -19.2, -57.7, -19.1), area(-57.1, -19.1, -57.0, -19.0)
+        assert km2("bioma", 2023) == pytest.approx(inteiro)
+        assert km2("municipio", 2023, "Corumbá") == pytest.approx(inteiro)
+        assert km2("municipio", 2023, "Poconé") is None
+        assert km2("bioma", 2024) == pytest.approx(2 * metade, rel=1e-4)
+        assert km2("municipio", 2024, "Corumbá") == pytest.approx(metade, rel=1e-3)
+        assert km2("municipio", 2024, "Poconé") == pytest.approx(metade, rel=1e-3)
+
+
+def test_carga_usa_limite_de_tempo_proprio(carregado, cfg):
+    from observatorio.etl.base import Pipeline
+
+    visto = {}
+
+    class Sonda(Pipeline):
+        nome, conjunto = "sonda", "prodes-desmatamento"
+
+        def executar(self, ctx):
+            visto["limite"] = ctx.conn.execute(text("SHOW statement_timeout")).scalar()
+
+    rodar(Sonda(), carregado, cfg.model_copy(update={"etl_tempo_limite_consulta": "7min"}), http=fontes())
+    assert visto["limite"] == "7min"
+    with carregado.connect() as conn:  # SET LOCAL: não vaza para outras transações
+        assert um(conn, "SHOW statement_timeout") == "0"
 
 
 def test_proveniencia_registrada_e_catalogo_atualizado(carregado):
