@@ -9,7 +9,7 @@ import {
   formatHectares,
   formatPercentage,
 } from './pantanalLogic.ts';
-import { FireSpot } from '../types/pantanal.ts';
+import type { FireSpot } from '../types/pantanal.ts';
 
 test('classifyRiverStatus detects critical drought correctly', () => {
   // Ladário critical drought is under 0 cm

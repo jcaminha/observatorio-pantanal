@@ -1,0 +1,5 @@
+# Só a API vai para a função da Vercel.
+tests/
+migrations/
+alembic.ini
+Dockerfile

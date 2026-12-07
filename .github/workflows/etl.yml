@@ -1,0 +1,126 @@
+# Agenda dos pipelines de ETL, gravando no banco de produção (Supabase).
+#
+# Os horários espelham AGENDA_PADRAO (backend/observatorio/config.py), que está em America/Campo_Grande
+# (UTC-4, sem horário de verão); o cron do GitHub é em UTC. tests/test_agenda_actions.py confere a equivalência.
+# O GitHub pode atrasar execuções agendadas em horários de pico e desativa a agenda após 60 dias sem
+# commits no repositório.
+#
+# Segredos: OBS_DATABASE_URL (Session pooler do Supabase, ver backend-migrar.yml), OBS_FIRMS_MAP_KEY,
+# OBS_GEE_CHAVE_JSON (conteúdo do JSON da conta de serviço), OBS_ALERTA_WEBHOOK_URL.
+# Variáveis: OBS_GEE_PROJETO, OBS_TERRITORIOS_EXTRA. Pipelines sem credencial são ignorados com aviso.
+name: ETL
+
+on:
+  schedule:
+    - cron: "15 * * * *"
+    - cron: "45 1-22/3 * * *"
+    - cron: "0 4-22/6 * * *"
+    - cron: "0 9 * * *"
+    - cron: "30 9 * * *"
+    - cron: "0 11 * * *"
+    - cron: "30 7 * * 1"
+    - cron: "0 7 1 * *"
+    - cron: "0 8 2 * *"
+    - cron: "30 8 2 * *"
+    - cron: "0 6 3 * *"
+    - cron: "0 6 4 * *"
+  workflow_dispatch:
+    inputs:
+      pipelines:
+        description: "Pipelines, separados por espaço (ex.: territorios ana_estacoes)"
+        required: true
+      parametros:
+        description: "Parâmetros chave=valor, separados por espaço (ex.: inicio=2003-01-01)"
+        required: false
+        default: ""
+
+concurrency:
+  group: etl-${{ github.event.schedule || inputs.pipelines }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  rodar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      OBS_DATABASE_URL: ${{ secrets.OBS_DATABASE_URL }}
+      OBS_FIRMS_MAP_KEY: ${{ secrets.OBS_FIRMS_MAP_KEY }}
+      OBS_ALERTA_WEBHOOK_URL: ${{ secrets.OBS_ALERTA_WEBHOOK_URL }}
+      OBS_GEE_PROJETO: ${{ vars.OBS_GEE_PROJETO }}
+      OBS_TERRITORIOS_EXTRA: ${{ vars.OBS_TERRITORIOS_EXTRA || '[]' }}
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Escolher pipelines
+        id: escolha
+        working-directory: .
+        env:
+          AGENDA: ${{ github.event.schedule }}
+          PEDIDO: ${{ inputs.pipelines }}
+        run: |
+          if [ -n "$PEDIDO" ]; then
+            pipelines="$PEDIDO"
+          else
+            case "$AGENDA" in
+              "15 * * * *") pipelines="inpe_focos" ;;
+              "45 1-22/3 * * *") pipelines="firms_viirs" ;;
+              "0 4-22/6 * * *") pipelines="ana_hidroweb" ;;
+              "0 9 * * *") pipelines="chirps" ;;
+              "30 9 * * *") pipelines="era5" ;;
+              "0 11 * * *") pipelines="indicadores" ;;
+              "30 7 * * 1") pipelines="ana_estacoes" ;;
+              "0 7 1 * *") pipelines="territorios" ;;
+              "0 8 2 * *") pipelines="mapbiomas_cobertura" ;;
+              "30 8 2 * *") pipelines="mapbiomas_fogo" ;;
+              "0 6 3 * *") pipelines="prodes_desmatamento" ;;
+              "0 6 4 * *") pipelines="ibge_sidra" ;;
+              *) echo "::error::Nenhum pipeline para a agenda '$AGENDA'"; exit 1 ;;
+            esac
+          fi
+          echo "pipelines=$pipelines" >> "$GITHUB_OUTPUT"
+          if [ -z "$OBS_DATABASE_URL" ]; then
+            echo "::warning::Segredo OBS_DATABASE_URL não configurado; ETL ignorado."
+            echo "pular=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.escolha.outputs.pular != 'true'
+        uses: actions/checkout@v7
+      - if: steps.escolha.outputs.pular != 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - if: steps.escolha.outputs.pular != 'true'
+        run: pip install ".[gee]"
+      - name: Chave do Earth Engine
+        if: steps.escolha.outputs.pular != 'true'
+        env:
+          CHAVE: ${{ secrets.OBS_GEE_CHAVE_JSON }}
+        run: |
+          if [ -n "$CHAVE" ]; then
+            printf '%s' "$CHAVE" > "$RUNNER_TEMP/gee.json"
+            echo "OBS_GEE_CHAVE_JSON=$RUNNER_TEMP/gee.json" >> "$GITHUB_ENV"
+          fi
+      - name: Rodar ${{ steps.escolha.outputs.pipelines }}
+        if: steps.escolha.outputs.pular != 'true'
+        env:
+          PIPELINES: ${{ steps.escolha.outputs.pipelines }}
+          PARAMETROS: ${{ inputs.parametros }}
+        run: |
+          read -ra lista <<< "$PIPELINES"
+          read -ra pares <<< "$PARAMETROS"
+          args=()
+          for par in "${pares[@]}"; do args+=(-p "$par"); done
+          set +e
+          observatorio etl rodar "${lista[@]}" "${args[@]}"
+          codigo=$?
+          set -e
+          if [ "$codigo" -eq 2 ]; then
+            echo "::warning::Pipeline sem credencial configurada; ignorado."
+            exit 0
+          fi
+          exit "$codigo"
