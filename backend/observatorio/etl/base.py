@@ -146,6 +146,8 @@ def rodar(
     ctx: Contexto | None = None
     try:
         with motor.begin() as conn:
+            conn.execute(text("SELECT set_config('statement_timeout', :t, true)"),
+                         {"t": cfg.etl_tempo_limite_consulta})
             ctx = Contexto(conn=conn, http=cliente, cfg=cfg, execucao_id=execucao_id, params=params)
             pipeline.executar(ctx)
             conn.execute(

@@ -2,7 +2,7 @@
 import os
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Expressões cron (minuto hora dia mês dia-da-semana), horário de America/Campo_Grande.
@@ -85,7 +85,18 @@ class Config(BaseSettings):
     climatologia_fim: int = 2020
     ano_hidrologico_mes_inicio: int = 10  # outubro a setembro
 
+    # Limite por consulta nas cargas do ETL. O Supabase impõe ~2 min por padrão, pouco para o cruzamento
+    # espacial do PRODES; vale só dentro da transação da carga (SET LOCAL).
+    etl_tempo_limite_consulta: str = "30min"
+
     agenda: dict[str, str] = {}
+
+    @field_validator("database_url", "firms_map_key", "gee_chave_json", "gee_projeto", "alerta_webhook_url",
+                     "smtp_host", "smtp_usuario", "smtp_senha", mode="before")
+    @classmethod
+    def _sem_espacos(cls, valor):
+        # Segredos colados ou lidos de arquivo costumam trazer quebra de linha no fim, que invalida URLs.
+        return valor.strip() if isinstance(valor, str) else valor
 
     def agenda_efetiva(self) -> dict[str, str]:
         return {**AGENDA_PADRAO, **self.agenda}
